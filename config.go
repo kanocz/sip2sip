@@ -11,17 +11,43 @@ import (
 )
 
 type Config struct {
-	SIP           SIPConfig           `json:"sip"`
-	Uplink        UplinkConfig        `json:"uplink"`
-	Users         []UserConfig        `json:"users"`
-	MaxCalls      int                 `json:"max_calls"` // concurrent calls in both directions, default 3
-	AuthGuard     AuthGuardConfig     `json:"auth_guard"`
-	Dialplan      DialplanConfig      `json:"dialplan"`
-	Recording     RecordingConfig     `json:"recording"`
-	PostCall      PostCallConfig      `json:"post_call"`
-	Voicemail     VoicemailConfig     `json:"voicemail"`
-	BusinessHours BusinessHoursConfig `json:"business_hours"`
-	Vacation      VacationConfig      `json:"vacation"`
+	SIP            SIPConfig           `json:"sip"`
+	Uplink         UplinkConfig        `json:"uplink"`
+	Users          []UserConfig        `json:"users"`
+	MaxCalls       int                 `json:"max_calls"` // concurrent calls in both directions, default 3
+	AuthGuard      AuthGuardConfig     `json:"auth_guard"`
+	Dialplan       DialplanConfig      `json:"dialplan"`
+	Recording      RecordingConfig     `json:"recording"`
+	PostCall       PostCallConfig      `json:"post_call"`
+	Voicemail      VoicemailConfig     `json:"voicemail"`
+	BusinessHours  BusinessHoursConfig `json:"business_hours"`
+	Vacation       VacationConfig      `json:"vacation"`
+	SpecialNumbers []SpecialNumber     `json:"special_numbers"`
+}
+
+// SpecialNumber replaces the usual incoming-call flow for one caller number.
+type SpecialNumber struct {
+	Number    string `json:"number"`     // digits only; matches a caller number that ends with them
+	Action    string `json:"action"`     // "listen": answer silently and record what the caller plays
+	DTMF      string `json:"dtmf"`       // optional keys to press during the call: 0-9, *, #, A-D
+	DTMFDelay int    `json:"dtmf_delay"` // seconds from answer to the first key
+}
+
+// SpecialNumber returns the entry for caller, or nil. Only trailing digits are
+// compared, so "284001000" matches +420284001000 and 00420284001000 as well.
+func (c *Config) SpecialNumber(caller string) *SpecialNumber {
+	digits := strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return r
+		}
+		return -1
+	}, caller)
+	for i := range c.SpecialNumbers {
+		if strings.HasSuffix(digits, c.SpecialNumbers[i].Number) {
+			return &c.SpecialNumbers[i]
+		}
+	}
+	return nil
 }
 
 type SIPConfig struct {
@@ -223,6 +249,19 @@ func LoadConfig(path string) (*Config, error) {
 		}
 		if to.Before(from) {
 			return nil, fmt.Errorf("vacation.periods[%d]: to (%s) is before from (%s)", i, p.To, p.From)
+		}
+	}
+
+	for i, sn := range cfg.SpecialNumbers {
+		// An empty number would be a suffix of every caller; a short one, of many.
+		if len(sn.Number) < 6 || strings.Trim(sn.Number, "0123456789") != "" {
+			return nil, fmt.Errorf("special_numbers[%d]: number must be at least 6 digits, without + or spaces", i)
+		}
+		if sn.Action != "listen" {
+			return nil, fmt.Errorf("special_numbers[%d]: action must be \"listen\", got %q", i, sn.Action)
+		}
+		if strings.Trim(sn.DTMF, "0123456789*#ABCD") != "" || sn.DTMFDelay < 0 {
+			return nil, fmt.Errorf("special_numbers[%d]: dtmf takes 0-9, *, #, A-D and dtmf_delay must not be negative", i)
 		}
 	}
 

@@ -196,6 +196,13 @@ func (h *CallHandler) handleIncoming(inDialog *diago.DialogServerSession, caller
 
 	inDialog.Trying()
 
+	// Before vacation and business hours: a robot delivers its message whenever it calls.
+	if sn := cfg.SpecialNumber(callerNum); sn != nil {
+		log.Info("Special number", "number", sn.Number, "action", sn.Action)
+		h.handleListen(inDialog, sn, cdr, log)
+		return
+	}
+
 	if p := CurrentVacation(&cfg.Vacation, cfg.BusinessHours.Timezone); p != nil {
 		announcement := cmp.Or(p.Announcement, cfg.Vacation.Announcement)
 		log.Info("Vacation mode", "from", p.From, "to", p.To, "announcement", announcement)

@@ -17,6 +17,7 @@ A minimal SIP B2BUA server written in Go, built on [diago](https://github.com/em
 - **Business hours**: accept calls only during configured days and hours
 - **Vacation mode**: send every incoming call to voicemail during configured date ranges
 - **Voicemail**: announcement + beep + recording when no operators available or outside business hours
+- **Special numbers**: answer a robot caller silently and record what it says, for example the O2 SMS-to-landline reader
 - **Hot reload**: `SIGHUP` / `systemctl reload` to apply config changes without restart
 - **Outgoing calls**: short numbers routed internally, longer numbers go through the uplink
 - **CDR**: JSON file with call details after each call
@@ -148,6 +149,7 @@ The CDR JSON includes `"voicemail": true`, `"voicemail_reason"` and `"message_du
 | `vacation` | Call came in during a `vacation.periods` range |
 | `outside_hours` | Call came in outside `business_hours` |
 | `unavailable` | No phones were registered |
+| `special_number` | The caller is listed in `special_numbers` |
 
 ### Business hours
 
@@ -183,6 +185,29 @@ During any period every incoming call skips the phones and goes to voicemail, th
 ```
 
 An empty or missing `periods` list turns vacation mode off. A malformed date, or `to` earlier than `from`, fails config loading; on `SIGHUP` the old config stays active.
+
+### Special numbers
+
+`special_numbers` replaces the incoming-call flow for callers that are machines.
+
+| Parameter | Description | Default |
+|---|---|---|
+| `special_numbers[].number` | Caller number: digits only, at least 6. A caller matches when its number ends with these digits, so `284001000` also matches `+420284001000` |required |
+| `special_numbers[].action` | `listen`, the only action so far |required |
+| `special_numbers[].dtmf` | Keys to press during the call: `0-9`, `*`, `#`, `A-D` | none |
+| `special_numbers[].dtmf_delay` | Seconds from answer to the first key | `0` |
+
+`listen` answers the call, plays nothing and records the caller from the first packet into a voicemail file (`vm_*.wav`). The phones do not ring, and vacation and business hours are not checked. Recording stops when the caller hangs up, after `voicemail.silence_timeout` seconds of silence or at `voicemail.max_duration`. It does not need `voicemail.enabled`. The CDR has `"voicemail": true` and `"voicemail_reason": "special_number"`, so a post-call script delivers the recording like any voicemail.
+
+The case it was written for: O2 Czech Republic delivers an SMS sent to a VoIP landline as a call from 284 001 000, in which a robot reads the text aloud. The robot starts reading on pickup, so an announcement would play over it and the voicemail recording would start after the text was over. An unanswered call is repeated an hour later, 10 attempts in total ([O2 support page](https://www.o2.cz/podpora/pevna-linka/dalsi-sluzby)).
+
+```json
+"special_numbers": [
+  { "number": "284001000", "action": "listen" }
+]
+```
+
+The O2 robot needs no key press to start reading. For a robot that waits for one, add `dtmf` and `dtmf_delay`: `"dtmf": "1", "dtmf_delay": 4` presses 1 four seconds after answer. Keys go out as RFC 4733 telephone-events. If the call has none negotiated, a warning is logged and nothing is pressed.
 
 ## Generating Audio Announcements
 
@@ -276,6 +301,7 @@ Sending `SIGHUP` (or `systemctl reload sip2sip`) reloads the configuration file 
 - Voicemail settings
 - Business hours schedule
 - Vacation periods
+- Special numbers
 - Dialplan
 - `max_calls`
 - `uplink.filter_called_no` (the uplink host is also re-resolved on reload and once an hour)
@@ -298,12 +324,13 @@ An uplink call whose caller number happens to equal a local extension is logged 
 
 1. sip2sip registers on the uplink SIP server
 2. Incoming INVITE is checked: it must come from the uplink's IP, and optionally be addressed to our number
-3. Vacation periods are checked: during a period → voicemail with `vacation.announcement`
-4. Business hours are checked (if enabled) — outside hours → voicemail with `outside_hours_announcement`
-5. Registered phones are checked — if none connected → voicemail with `unavailable_announcement`
-6. All registered local phones ring simultaneously
-7. The first phone to answer gets the call
-8. Symmetric RTP (NAT traversal) is enabled — mobile clients behind carrier NAT work correctly
+3. Special numbers are checked: a listed caller is answered silently and recorded, and the steps below are skipped
+4. Vacation periods are checked: during a period → voicemail with `vacation.announcement`
+5. Business hours are checked (if enabled) — outside hours → voicemail with `outside_hours_announcement`
+6. Registered phones are checked — if none connected → voicemail with `unavailable_announcement`
+7. All registered local phones ring simultaneously
+8. The first phone to answer gets the call
+9. Symmetric RTP (NAT traversal) is enabled — mobile clients behind carrier NAT work correctly
 
 **Normal mode** (`answer_first: false`):
 - Caller hears ringback from the uplink while phones ring

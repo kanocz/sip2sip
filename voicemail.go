@@ -77,6 +77,64 @@ func (h *CallHandler) handleVoicemail(inDialog *diago.DialogServerSession, reaso
 	// Stop drain before recording takes over the reader
 	stopDrain()
 
+	h.recordMessage(inDialog, med, cdr, log)
+}
+
+// handleListen answers a special number without saying anything and records
+// what the caller plays, from the first packet. It is for robots that start
+// talking on pickup, such as an operator's SMS-to-landline reader: an
+// announcement would play over the message and the recording would start after it.
+func (h *CallHandler) handleListen(inDialog *diago.DialogServerSession, sn *SpecialNumber, cdr *CDR, log *slog.Logger) {
+	med, err := inDialog.Answer(diago.AnswerOptions{})
+	if err != nil {
+		log.Error("Failed to answer special number", "err", err)
+		cdr.HangupBy = "system"
+		return
+	}
+	defer med.Close()
+
+	cdr.Answered = true
+	cdr.AnswerTime = time.Now()
+	cdr.AnsweredBy = "voicemail"
+	cdr.Voicemail = true
+	cdr.VoicemailReason = "special_number"
+
+	if sn.DTMF != "" {
+		// ponytail: RFC 4733 events only. Add in-band tones if a provider turns up
+		// that does not negotiate telephone-event.
+		if w, err := med.AudioWriterDTMF(); err != nil {
+			log.Warn("Cannot send DTMF: no telephone-event on this call", "err", err)
+		} else {
+			go pressDTMF(inDialog.Context(), w, sn, log)
+		}
+	}
+
+	h.recordMessage(inDialog, med, cdr, log)
+}
+
+// pressDTMF sends sn.DTMF to the caller sn.DTMFDelay seconds after answer.
+func pressDTMF(ctx context.Context, w *diago.DTMFWriter, sn *SpecialNumber, log *slog.Logger) {
+	wait := time.Duration(sn.DTMFDelay) * time.Second
+	for _, d := range sn.DTMF {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		if err := w.WriteDTMF(d); err != nil {
+			log.Warn("DTMF send failed", "digit", string(d), "err", err)
+			return
+		}
+		log.Info("DTMF sent", "digit", string(d))
+		wait = 100 * time.Millisecond // gap, so the far end sees separate key presses
+	}
+}
+
+// recordMessage records the caller into a mono WAV until silence, the duration
+// limit or hangup, fills in the CDR and hangs up.
+func (h *CallHandler) recordMessage(inDialog *diago.DialogServerSession, med *diago.DialogMedia, cdr *CDR, log *slog.Logger) {
+	cfg := h.getConfig()
+
 	// Get audio reader with codec info for proper decoding
 	var mprops diago.MediaProps
 	reader, err := med.AudioReader(diago.WithAudioReaderMediaProps(&mprops))

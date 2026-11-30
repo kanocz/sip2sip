@@ -62,5 +62,8 @@
     "periods": [
       { "from": "2026-12-23", "to": "2027-01-03", "announcement": "./vacation_2027-01-04.wav" }
     ]
-  }
+  },
+  "special_numbers": [
+    { "number": "284001000", "action": "listen", "dtmf": "", "dtmf_delay": 0 }
+  ]
 }
