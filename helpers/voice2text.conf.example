@@ -1,0 +1,16 @@
+# whisper.cpp binary and ggml model file. These are the paths build_whisper.sh
+# writes to. small is 466 MiB on disk, medium 1.5 GiB and slower.
+WHISPER_BIN="/opt/sip2sip/whisper/whisper-cli"
+WHISPER_MODEL="/opt/sip2sip/whisper/ggml-small.bin"
+
+# Spoken language (cs, en, de, ...). "auto" detects it per channel and guesses
+# wrong on short phrases, so name the language if callers speak one.
+WHISPER_LANG="cs"
+
+# Optional Silero VAD model: silence and ringback are skipped instead of
+# being turned into invented text. Leave empty to transcribe everything.
+WHISPER_VAD_MODEL=""
+
+# Line prefixes: left channel (the side that placed the call) and right channel
+CALLER_LABEL="Volajici"
+CALLEE_LABEL="Volany"

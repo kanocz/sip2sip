@@ -22,6 +22,7 @@ A minimal SIP B2BUA server written in Go, built on [diago](https://github.com/em
 - **Outgoing calls**: short numbers routed internally, longer numbers go through the uplink
 - **CDR**: JSON file with call details after each call
 - **Post-call script**: invokes an external script after each call
+- **Transcript**: offline speech-to-text of a recording with whisper.cpp, lines labelled by caller and answering side
 - **TTS audio generation**: helper script to generate announcements via Google TTS
 - **Debug mode**: `--debug` flag enables full SIP message tracing
 
@@ -415,7 +416,7 @@ Voicemail:
 
 ## Notification Helpers
 
-Ready-made post-call scripts in `helpers/` — send call summary + recording to a messenger.
+Ready-made post-call scripts in `helpers/` — send call summary + recording to a messenger. With `voice2text.sh` set up, a transcript of the call follows.
 
 ### Telegram
 
@@ -447,6 +448,41 @@ Key differences from Telegram:
 - Requires business account verification by Meta
 - Recipient must message your number first (24h session window) or you need pre-approved templates
 - Free tier: 1000 service conversations/month
+
+### Transcript
+
+`helpers/voice2text.sh` turns a recording into text with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). It runs on the same machine and sends nothing to a network service. Both notify scripts call it after the audio is sent and post what it prints as one more message.
+
+sip2sip records the caller on the left channel and the answering side on the right. The script transcribes each channel on its own and merges the phrases by start time, so the speaker of a line comes from the channel, not from a guess by voice:
+
+```
+Volajici: Dobry den, chtel bych se objednat.
+Volany: Dobry den, na kdy?
+Volajici: Na patek dopoledne.
+```
+
+The caller is the side that placed the call: the outside number on an incoming call, the extension on an outgoing one. A voicemail or a `special_numbers` recording is mono and comes out as caller lines only; for the O2 robot that is the text of the SMS.
+
+The scripts need `ffmpeg` and `jq` on the host. `helpers/build_whisper.sh` compiles `whisper-cli` inside a Docker container and downloads a model, so no compiler or cmake has to be installed:
+
+```bash
+# Writes /opt/sip2sip/whisper/whisper-cli and /opt/sip2sip/whisper/ggml-small.bin
+sudo helpers/build_whisper.sh small
+
+cp helpers/voice2text.conf.example helpers/voice2text.conf
+nano helpers/voice2text.conf  # language, line prefixes; the paths already match
+
+# Try it on an existing recording
+helpers/voice2text.sh recordings/20260328_143000_a1b2c3d4.wav
+```
+
+Docker is used for the build only. The container runs the host's own Debian or Ubuntu release (set `BASE_IMAGE` on another distro), and the binary it leaves behind is an ordinary host program linked against libc and libstdc++. The sip2sip service runs it directly and needs no access to the Docker socket, which would amount to root. Run the build on the server itself: it is tuned to the CPU it runs on. Without Docker, build [whisper.cpp](https://github.com/ggml-org/whisper.cpp#quick-start) by hand and put its paths into `voice2text.conf`.
+
+Transcription stays off until `voice2text.conf` exists. Set `WHISPER_LANG` to the callers' language: `auto` detects it separately for each channel and gets short phrases wrong.
+
+- The transcript is produced in the background after the notify script has returned, so the 5-minute limit on post-call scripts does not cut it. Transcriptions run one at a time (`flock`).
+- Telegram gets a transcript over 4000 characters as a file, `prepis.txt`. WhatsApp gets the first 4000 bytes.
+- The right channel also holds the recording announcement, and in answer-first mode the ringback tone. The announcement shows up as the first `Volany` line. Whisper can invent words over silence and tones; to skip them, download a VAD model and set `WHISPER_VAD_MODEL` to it: `sudo curl -L -o /opt/sip2sip/whisper/ggml-silero-v6.2.0.bin https://huggingface.co/ggml-org/whisper-vad/resolve/main/ggml-silero-v6.2.0.bin`.
 
 ## SIP Phone Setup
 

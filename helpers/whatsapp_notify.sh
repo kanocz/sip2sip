@@ -134,4 +134,25 @@ if [ "$WAV_FILE" != "none" ] && [ -f "$WAV_FILE" ]; then
             }')" \
             > /dev/null
     fi
+
+    # Transcript, if voice2text.sh is next to this script. It runs in the
+    # background: whisper can need longer than the 5 minutes sip2sip gives a
+    # post-call script, and the summary and the audio are already sent.
+    if [ -x "$SCRIPT_DIR/voice2text.sh" ]; then
+        (
+            # A WhatsApp text body holds 4096 characters: longer transcripts are
+            # cut, and iconv drops a character split by the cut.
+            TEXT=$("$SCRIPT_DIR/voice2text.sh" "$WAV_FILE" | head -c 4000 | iconv -c -f UTF-8 -t UTF-8) || exit 0
+            [ -n "$TEXT" ] || exit 0
+            wa messages \
+                -H "Content-Type: application/json" \
+                -d "$(jq -n --arg to "$WHATSAPP_TO" --arg body "$TEXT" '{
+                    messaging_product: "whatsapp",
+                    to: $to,
+                    type: "text",
+                    text: { body: $body }
+                }')" \
+                > /dev/null
+        ) &
+    fi
 fi

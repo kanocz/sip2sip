@@ -112,4 +112,30 @@ if [ "$WAV_FILE" != "none" ] && [ -f "$WAV_FILE" ]; then
             --form-string "caption=$CALLER" \
             > /dev/null
     fi
+
+    # Transcript, if voice2text.sh is next to this script. It runs in the
+    # background: whisper can need longer than the 5 minutes sip2sip gives a
+    # post-call script, and the summary and the audio are already sent.
+    if [ -x "$SCRIPT_DIR/voice2text.sh" ]; then
+        (
+            TEXT=$("$SCRIPT_DIR/voice2text.sh" "$WAV_FILE") || exit 0
+            [ -n "$TEXT" ] || exit 0
+            if [ "${#TEXT}" -le 4000 ]; then
+                tg sendMessage \
+                    --data-urlencode "chat_id=$TELEGRAM_CHAT_ID" \
+                    --data-urlencode "text=$TEXT" \
+                    > /dev/null
+            else
+                # Over Telegram's 4096-character message limit: send as a file
+                TXT_FILE=$(mktemp /tmp/sip2sip-XXXXXX.txt)
+                printf '%s\n' "$TEXT" > "$TXT_FILE"
+                tg sendDocument \
+                    --form-string "chat_id=$TELEGRAM_CHAT_ID" \
+                    -F "document=@$TXT_FILE;filename=prepis.txt" \
+                    --form-string "caption=$CALLER" \
+                    > /dev/null
+                rm -f "$TXT_FILE"
+            fi
+        ) &
+    fi
 fi
