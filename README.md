@@ -453,7 +453,9 @@ Key differences from Telegram:
 
 `helpers/voice2text.sh` turns a recording into text with [whisper.cpp](https://github.com/ggml-org/whisper.cpp). It runs on the same machine and sends nothing to a network service. Both notify scripts call it after the audio is sent and post what it prints as one more message.
 
-sip2sip records the caller on the left channel and the answering side on the right. The script transcribes each channel on its own and merges the phrases by start time, so the speaker of a line comes from the channel, not from a guess by voice:
+sip2sip records the caller on the left channel and the answering side on the right. The script cuts each channel at its pauses, transcribes every turn on its own and puts the turns in the order they start in the recording. The speaker of a line comes from the channel, not from a guess by voice, and the order comes from the sound, not from whisper's timestamps: those count the silence before a phrase into the phrase, so a caller who waited through the announcement would get a first line at 0:00. The pause that ends a turn is set by `SILENCE_DB` and `SILENCE_SEC` in `voice2text.conf`.
+
+A call transcribed this way:
 
 ```
 Volajici: Dobry den, chtel bych se objednat.
@@ -478,7 +480,7 @@ helpers/voice2text.sh recordings/20260328_143000_a1b2c3d4.wav
 
 Docker is used for the build only. The container runs the host's own Debian or Ubuntu release (set `BASE_IMAGE` on another distro), and the binary it leaves behind is an ordinary host program linked against libc and libstdc++. The sip2sip service runs it directly and needs no access to the Docker socket, which would amount to root. Run the build on the server itself: it is tuned to the CPU it runs on. Without Docker, build [whisper.cpp](https://github.com/ggml-org/whisper.cpp#quick-start) by hand and put its paths into `voice2text.conf`.
 
-Transcription stays off until `voice2text.conf` exists. Set `WHISPER_LANG` to the callers' language: `auto` detects it separately for each channel and gets short phrases wrong.
+Transcription stays off until `voice2text.conf` exists. Set `WHISPER_LANG` to the callers' language: `auto` detects it separately for each turn and gets short phrases wrong.
 
 - The transcript is produced in the background after the notify script has returned, so the 5-minute limit on post-call scripts does not cut it. Transcriptions run one at a time (`flock`).
 - Telegram gets a transcript over 4000 characters as a file, `prepis.txt`. WhatsApp gets the first 4000 bytes.
